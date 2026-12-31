@@ -1,0 +1,190 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mosaic Mobile</title>
+<meta name="claude:search" content="A phone-friendly visual board app called Mosaic. Arrange notes and to-do lists on walls, draw on them, pan and pinch to zoom, and switch colour themes.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0;overflow:hidden}
+body{--bg:#f6f3fa;--fg:#2a2235;--card:#fefcff;--muted:#7d7090;--grid:#dbd2e8;--accent:#7c54bd;--field:#efeaf6;background:var(--card);color:var(--fg);font:16px "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column}
+body.light{--bg:#f6f7f9;--fg:#1b1f27;--card:#fff;--muted:#6b7382;--grid:#d5d9e1;--accent:#4f5bd5;--field:#eef0f4}
+body.dark{--bg:#121316;--fg:#eceef2;--card:#1c1e23;--muted:#9298a4;--grid:#2c2f37;--accent:#8c96ff;--field:#26292f}
+button,input,select{font:inherit;color:inherit;border:0;border-radius:10px;background:var(--field);padding:9px 12px;min-height:42px}
+header,nav{display:flex;gap:8px;padding:8px;align-items:center}
+header input{flex:1;min-width:0}
+nav button{flex:1;padding:8px 2px}
+.on{background:var(--accent);color:var(--card)}
+#board{flex:1;position:relative;overflow:hidden;touch-action:none;background:var(--bg) radial-gradient(var(--grid) 1.3px,transparent 1.6px)}
+#world{position:absolute;left:0;top:0;transform-origin:0 0}
+svg{position:absolute;overflow:visible;width:1px;height:1px}
+polyline{fill:none;stroke:var(--accent);stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+nav button[hidden]{display:none}
+menu[hidden]{display:none!important}
+.card img{width:100%;display:block}
+polyline.marker{stroke:#f0c84b;stroke-width:16;opacity:.55}
+.card{position:absolute;width:230px;background:var(--card);border-radius:12px;border-top:3px solid var(--accent);box-shadow:0 2px 10px #0002}
+.bar{display:flex;align-items:center;touch-action:none;cursor:move}
+.bar span{padding:8px 12px;color:var(--muted)}
+.bar input{flex:1;min-width:0;background:none;font-weight:600;padding:4px}
+.bar button,.row button{background:none;color:var(--muted)}
+textarea{width:100%;box-sizing:border-box;min-height:130px;border:0;background:none;color:inherit;font:inherit;padding:4px 12px}
+.row{display:flex;align-items:center;gap:4px;padding:0 6px}
+.row input[type=checkbox]{min-height:0;width:20px;height:20px;accent-color:var(--accent)}
+.row .t{flex:1;min-width:0;background:none;padding:4px}
+.drawing .card{pointer-events:none}
+aside{position:fixed;top:0;bottom:0;left:0;width:240px;background:var(--card);box-shadow:0 0 30px #0005;padding:calc(14px + env(safe-area-inset-top,0px)) 12px calc(14px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px;z-index:5}
+aside[hidden]{display:none}
+#walls{flex:1;overflow:auto;display:flex;flex-direction:column;gap:4px}
+#walls button{text-align:left;flex:none}
+</style>
+<body>
+<header><button id="menu" aria-label="Walls and settings">☰</button><input id="name" aria-label="Wall name"><input id="find" placeholder="Search" aria-label="Search this wall" style="width:90px"></header>
+<div id="board"><div id="world"></div></div>
+<nav><button id="note">＋ Note</button><button id="todo">☑ To-do</button><button id="more">＋ More</button><select id="draw" aria-label="Drawing tool" style="flex:1;min-width:0"><option value="">✋ Move</option><option value="pen">✎ Pen</option><option value="marker">▰ Marker</option><option value="line">／ Line</option><option value="arrow">➜ Arrow</option><option value="erase">⌫ Erase</option></select></nav>
+<menu id="pick" hidden style="position:fixed;bottom:70px;left:8px;right:8px;display:flex;gap:6px;margin:0;padding:8px;background:var(--card);border-radius:12px;box-shadow:0 0 20px #0004"><button data-k="note">Note</button><button data-k="todo">To-do</button><button data-k="image">Media</button><button data-k="gallery">Gallery</button><button data-k="portal">Portal</button></menu>
+<dialog id="settings" style="border:0;border-radius:14px;background:var(--card);color:var(--fg);width:min(300px,85vw)"><form method="dialog" style="display:grid;gap:14px"><b>Settings</b>
+<label>Theme <select id="theme"><option value="lavender">Lavender</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+<label><input type="checkbox" id="adds"> Show Note and To-do buttons</label><label><input type="checkbox" id="dots"> Show grid</label><label>Sync repository <input id="repo" placeholder="owner/name" autocapitalize="off" style="width:100%;box-sizing:border-box"></label>
+<label>GitHub token <input id="token" type="password" style="width:100%;box-sizing:border-box"></label>
+<button type="button" id="sync">Sync now</button><button type="button" id="mine" hidden>Keep phone version</button><button type="button" id="theirs" hidden>Keep PC version</button><span id="status"></span><button>Done</button></form></dialog>
+<aside hidden><b>◈ Mosaic</b><span>Walls</span><div id="walls"></div><button id="add">＋ Add wall</button><button id="del">− Remove wall</button>
+<button id="gear">⚙ Settings</button><input id="pics" type="file" accept="image/*" multiple hidden><button id="close">Close</button></aside>
+<script>
+const $=s=>document.querySelector(s), board=$('#board'), world=$('#world'), side=$('aside');
+const blank=()=>({id:Date.now()+''+Math.random(),name:'New wall',cards:[],lines:[]});
+let data, tool='', view={x:20,y:20,z:1}, canSave=true;
+const db=new Promise((ok,no)=>{const r=indexedDB.open('mosaic',1);r.onupgradeneeded=()=>r.result.createObjectStore('d');r.onsuccess=()=>ok(r.result);r.onerror=no});
+const fresh=()=>({theme:'lavender',walls:[blank()],current:0});
+data=fresh();
+const wall=()=>data.walls[data.current];
+function fail(){$('#name').value='Not saving!'}
+function save(){if(!canSave)return;db.then(d=>{const t=d.transaction('d','readwrite');t.objectStore('d').put(data,'data');t.onabort=fail}).catch(fail)}
+function el(tag,props,...kids){const n=Object.assign(document.createElement(tag),props);n.append(...kids);return n}
+function sure(btn,action){if(btn.dataset.ask){delete btn.dataset.ask;btn.textContent=btn.dataset.old;action();return}
+  btn.dataset.old=btn.textContent;btn.dataset.ask=1;btn.textContent='Sure?';setTimeout(()=>{if(btn.dataset.ask){delete btn.dataset.ask;btn.textContent=btn.dataset.old}},2500)}
+function move(){world.style.transform=`translate(${view.x}px,${view.y}px) scale(${view.z})`;board.style.backgroundPosition=`${view.x}px ${view.y}px`;board.style.backgroundSize=`${24*view.z}px ${24*view.z}px`}
+function line(l){const k=l.k||'pen',pts=Array.isArray(l)?l:l.p,p=document.createElementNS('http://www.w3.org/2000/svg','polyline');p.setAttribute('points',draw(k,pts));p.setAttribute('class',k);return p}
+function draw(k,pts){if(k!='arrow'||pts.length<2)return pts.join(' ');const[a,b]=pts[0].split(',').map(Number),[c,d]=pts.at(-1).split(',').map(Number),t=Math.atan2(d-b,c-a),h=o=>[c-16*Math.cos(t+o),d-16*Math.sin(t+o)].join();return[pts[0],pts.at(-1),h(.5),pts.at(-1),h(-.5)].join(' ')}
+function card(c){
+  const title=el('input',{value:c.title,ariaLabel:'Title',oninput:()=>{c.title=title.value;save()}});
+  const x=el('button',{textContent:'×',onclick:()=>sure(x,()=>{wall().cards.splice(wall().cards.indexOf(c),1);render()})});
+  const bar=el('div',{className:'bar'},el('span',{textContent:'▦'}),title,x), box=el('div',{className:'card'},bar);
+  box.style.left=c.x+'px';box.style.top=c.y+'px';
+  if(c.imgs){c.imgs.forEach(src=>box.append(el('img',{src,alt:c.title})));if(c.gallery)box.append(el('button',{textContent:'＋ Pictures',onclick:()=>pickPics(c)}))}
+  else if('to' in c){const s=el('select',{ariaLabel:'Destination wall'},...data.walls.map(w=>el('option',{value:w.id,textContent:w.name})));s.value=c.to;s.onchange=()=>{c.to=s.value;save()};
+    box.append(s,el('button',{textContent:'Go ⇢',onclick:()=>{const i=data.walls.findIndex(w=>w.id==c.to);if(i>=0)go(i)}}))}
+  else if(c.tasks){
+    c.tasks.forEach((t,i)=>{const text=el('input',{className:'t',value:t.text,placeholder:'Task',oninput:()=>{t.text=text.value;save()}});
+      box.append(el('div',{className:'row'},el('input',{type:'checkbox',checked:t.done,onchange:e=>{t.done=e.target.checked;save()}}),text,el('button',{textContent:'−',onclick:()=>{c.tasks.splice(i,1);render()}})))});
+    box.append(el('button',{textContent:'＋ Task',onclick:()=>{c.tasks.push({text:'',done:false});render()}}));
+  }else{const area=el('textarea',{value:c.body,placeholder:'Write here',oninput:()=>{c.body=area.value;save()}});box.append(area)}
+  bar.onpointerdown=e=>{if(e.target.closest('input,button'))return;e.stopPropagation();bar.setPointerCapture(e.pointerId);
+    let px=e.clientX,py=e.clientY;
+    bar.onpointermove=m=>{c.x+=(m.clientX-px)/view.z;c.y+=(m.clientY-py)/view.z;px=m.clientX;py=m.clientY;box.style.left=c.x+'px';box.style.top=c.y+'px'};
+    bar.onpointerup=bar.onpointercancel=()=>{bar.onpointermove=null;save()}};
+  box.onpointerdown=e=>e.stopPropagation();
+  return box}
+function render(){
+  document.body.className=data.theme;$('#theme').value=data.theme;
+  $('#repo').value=data.repo||'';$('#adds').checked=data.adds!==false;$('#dots').checked=data.dots!==false;$('#note').hidden=$('#todo').hidden=data.adds===false;board.style.backgroundImage=data.dots===false?'none':'';$('#name').value=wall().name;
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');wall().lines.forEach((l,i)=>{const p=line(l);p.dataset.i=i;svg.append(p)});
+  const q=$('#find').value.toLowerCase();world.replaceChildren(svg,...wall().cards.filter(c=>!q||JSON.stringify([c.title,c.body,c.tasks]).toLowerCase().includes(q)).map(card));
+  $('#walls').replaceChildren(...data.walls.map((w,i)=>el('button',{textContent:w.name,className:i==data.current?'on':'',onclick:()=>go(i)})));
+  move();save()}
+function go(i){data.current=i;view={x:20,y:20,z:1};side.hidden=true;render()}
+const fingers=new Map();let stroke=null,shape=null;
+const at=e=>{const r=board.getBoundingClientRect();return[(e.clientX-r.left-view.x)/view.z,(e.clientY-r.top-view.y)/view.z]};
+function erase(e){const p=document.elementFromPoint(e.clientX,e.clientY);if(p&&p.tagName=='polyline'){wall().lines.splice(+p.dataset.i,1);render()}}
+board.onpointerdown=e=>{if(e.target.closest('.card')&&!tool)return;board.setPointerCapture(e.pointerId);fingers.set(e.pointerId,e);
+  if(fingers.size>1){if(shape)shape.remove();stroke=null;return}
+  if(tool&&tool!='erase'){stroke=[at(e).join()];shape=line({k:tool,p:stroke});world.querySelector('svg').append(shape)}else if(tool=='erase')erase(e)};
+board.onpointermove=e=>{const old=fingers.get(e.pointerId);if(!old)return;
+  const other=[...fingers.values()].find(f=>f.pointerId!=e.pointerId);fingers.set(e.pointerId,e);
+  if(other){const d=f=>Math.hypot(f.clientX-other.clientX,f.clientY-other.clientY),r=board.getBoundingClientRect();
+    const z=Math.min(2.5,Math.max(.4,view.z*d(e)/(d(old)||1))),k=z/view.z;
+    const ox=(old.clientX+other.clientX)/2-r.left,oy=(old.clientY+other.clientY)/2-r.top;
+    view={z,x:ox-(ox-view.x)*k+(e.clientX-old.clientX)/2,y:oy-(oy-view.y)*k+(e.clientY-old.clientY)/2};move()}
+  else if(stroke){if(tool=='line'||tool=='arrow')stroke.length=1;stroke.push(at(e).join());shape.setAttribute('points',draw(tool,stroke))}
+  else if(tool=='erase')erase(e)
+  else if(!tool){view.x+=e.clientX-old.clientX;view.y+=e.clientY-old.clientY;move()}};
+board.onpointerup=board.onpointercancel=e=>{fingers.delete(e.pointerId);if(stroke){wall().lines.push({k:tool,p:stroke});stroke=null;render()}};
+function addCard(todo){const n=wall().cards.length%5*24,c={title:todo?'To-do':'Note',x:(20-view.x)/view.z+n,y:(20-view.y)/view.z+n};
+  if(todo)c.tasks=[{text:'',done:false}];else c.body='';wall().cards.push(c);setTool('');render()}
+function setTool(t){tool=t;$('#draw').value=t;board.classList.toggle('drawing',!!t)}
+$('#note').onclick=()=>addCard(false);$('#todo').onclick=()=>addCard(true);$('#draw').onchange=e=>setTool(e.target.value);
+function place(extra){const c={x:(20-view.x)/view.z,y:(20-view.y)/view.z,...extra};wall().cards.push(c);setTool('');render();return c}
+let target=null;
+function pickPics(c){target=c;$('#pics').click()}
+$('#more').onclick=()=>$('#pick').hidden=!$('#pick').hidden;
+$('#pick').onclick=e=>{const k=e.target.dataset.k;if(!k)return;$('#pick').hidden=true;
+  if(k=='note'||k=='todo')addCard(k=='todo');else if(k=='portal')place({title:'Portal',to:wall().id});else{target={new:true,gallery:k=='gallery'};$('#pics').click()}};
+async function shrink(blob){const i=await createImageBitmap(blob),k=Math.min(1,900/Math.max(i.width,i.height)),c=el('canvas',{width:i.width*k,height:i.height*k});c.getContext('2d').drawImage(i,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.82)}
+$('#pics').onchange=async e=>{const got=[];for(const f of e.target.files)try{got.push(await shrink(f))}catch(x){}e.target.value='';if(!got.length||!target)return;
+  if(target.new)place({title:target.gallery?'Gallery':'Media',gallery:target.gallery,imgs:target.gallery?got:got.slice(0,1)});else{target.imgs.push(...got);render()}};
+$('#find').oninput=render;
+$('#repo').onchange=e=>{data.repo=e.target.value.trim();render()};
+const script=src=>new Promise((ok,no)=>document.head.append(el('script',{src,onload:ok,onerror:()=>{libs=null;no(Error('Could not load sync tools.'))}})));
+const FILE='mosaic-workspace.mosaic.zip';
+$('#token').value=localStorage.getItem('gh')||'';
+$('#token').onchange=e=>localStorage.setItem('gh',e.target.value.trim());
+const say=t=>$('#status').textContent=t;
+async function api(path,opt={}){const r=await fetch(`https://api.github.com/repos/${data.repo}${path}`,{cache:'no-store',...opt,headers:{Authorization:'Bearer '+$('#token').value.trim(),Accept:'application/vnd.github+json'}});
+  if(r.status==404&&path.startsWith('/contents')&&!opt.method)return null;
+  if(!r.ok)throw Error(r.status==401?'Bad token.':r.status==404?'Repository not found or token has no access.':'GitHub error '+r.status);return r.json()}
+const hash=async()=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(data.walls))))).join();
+let libs;
+async function open_(b64){libs=libs||Promise.all(['jszip/3.10.1/jszip.min.js','sql.js/1.10.3/sql-asm.js'].map(n=>script('https://cdnjs.cloudflare.com/ajax/libs/'+n)));await libs;
+  const zip=await JSZip.loadAsync(b64.replace(/\s/g,''),{base64:true}),SQL=await initSqlJs(),sql=new SQL.Database(await zip.file('mosaic/mosaic.db').async('uint8array'));
+  const set=zip.file('mosaic/settings.json'),cfg=set?JSON.parse(await set.async('string')):{};
+  const rows=q=>{const st=sql.prepare(q),out=[];while(st.step())out.push(st.getAsObject());st.free();return out};return{zip,sql,cfg,rows}}
+async function pull(sha){const{zip,cfg,rows}=await open_((await api('/git/blobs/'+sha)).content);
+  const media=Object.keys(zip.files).filter(n=>n.startsWith('mosaic/media/')&&!n.endsWith('/')),walls=[];
+  for(const b of rows('SELECT * FROM boards ORDER BY created')){const w={id:b.id,name:b.name,cards:[],lines:[]};walls.push(w);
+    for(const i of rows('SELECT * FROM items ORDER BY created').filter(i=>i.board_id==b.id)){const c={id:i.id,title:i.title,x:i.x,y:i.y};
+      if(i.kind=='todo')c.tasks=(i.body||'').split('\n').filter(Boolean).map(t=>({done:/^\[x\]/i.test(t),text:t.replace(/^\[.?\]\s*/,'')}));
+      else if(i.kind=='portal')c.to=i.target_board;
+      else if(i.kind=='media'||i.kind=='gallery'){const last=(i.attachment||'').split(/[\\/]/).pop();c.imgs=[];
+        for(const n of media.filter(n=>last&&n.split('/').includes(last)))try{c.imgs.push(await shrink(await zip.file(n).async('blob')))}catch(x){}}
+      else c.body=i.body;
+      w.cards.push(c)}
+    for(const l of (cfg.paintStrokes||{})[b.id]||[]){const p=[];for(let n=0;n+1<l.coords.length;n+=2)p.push(l.coords[n]+','+l.coords[n+1]);w.lines.push({...l,k:l.tool=='highlighter'?'marker':l.tool,p})}}
+  for(const w of walls)w.cards.push(...(data.walls.find(o=>o.id==w.id)?.cards.filter(c=>c.imgs&&!c.id)||[]));
+  data.walls=walls;data.current=0;render()}
+async function push(sha){const{zip,sql,cfg,rows}=await open_((await api('/git/blobs/'+sha)).content),now=new Date().toISOString().slice(0,19),keep=new Set();let left=0;cfg.paintStrokes={};
+  const old=new Set(rows('SELECT id FROM items').map(r=>r.id));
+  for(const w of data.walls){sql.run('INSERT OR IGNORE INTO boards(id,name,created) VALUES(?,?,?)',[w.id,w.name,now]);sql.run('UPDATE boards SET name=? WHERE id=?',[w.name,w.id]);
+    for(const c of w.cards){if(c.imgs&&!old.has(c.id)){left++;continue}
+      c.id=c.id||crypto.randomUUID();keep.add(c.id);
+      const kind=c.tasks?'todo':'to' in c?'portal':'note';
+      if(!old.has(c.id))sql.run("INSERT INTO items(id,board_id,kind,title,body,x,y,width,height,url,attachment,target_board,created) VALUES(?,?,?,'','',0,0,300,360,'','','',?)",[c.id,w.id,kind,now]);
+      sql.run('UPDATE items SET title=?,x=?,y=? WHERE id=?',[c.title,Math.round(c.x),Math.round(c.y),c.id]);
+      if(!c.imgs){if(c.tasks)sql.run('UPDATE items SET body=? WHERE id=?',[c.tasks.map(t=>(t.done?'[x] ':'[ ] ')+t.text).join('\n'),c.id]);
+        else if('to' in c)sql.run('UPDATE items SET target_board=? WHERE id=?',[c.to,c.id]);else sql.run('UPDATE items SET body=? WHERE id=?',[c.body||'',c.id])}}
+    cfg.paintStrokes[w.id]=w.lines.map(l=>{const k=l.k||'pen',marker=k=='marker';return{id:l.id||crypto.randomUUID().replaceAll('-',''),tool:marker?'highlighter':k,color:l.color||(marker?'#f0c84b':'#7c54bd'),width:l.width||(marker?13:3),coords:(l.p||l).flatMap(q=>q.split(',').map(Number))}})}
+  for(const id of old)if(!keep.has(id))sql.run('DELETE FROM items WHERE id=?',[id]);
+  for(const b of rows('SELECT id FROM boards'))if(!data.walls.some(w=>w.id==b.id))sql.run('DELETE FROM boards WHERE id=?',[b.id]);
+  zip.file('mosaic/mosaic.db',sql.export());zip.file('mosaic/settings.json',JSON.stringify(cfg));
+  const r=await api('/contents/'+FILE,{method:'PUT',body:JSON.stringify({message:'Sync from phone',sha,content:await zip.generateAsync({type:'base64',compression:'DEFLATE'})})});
+  render();return{sha:r.content.sha,left}}
+let busy=false;
+async function sync(choice){if(busy)return;busy=true;$('#mine').hidden=$('#theirs').hidden=true;
+  try{data.repo=$('#repo').value.trim();save();say('Syncing…');await api('');
+    const remote=await api('/contents/'+FILE);if(!remote){say('Upload from the PC app first.');return}
+    const last=data.last,pcNew=remote.sha!=last?.sha,phoneNew=last?await hash()!=last.hash:data.walls.some(w=>w.cards.length||w.lines.length);
+    if(pcNew&&phoneNew&&!choice){say('Both changed. Which should win? The other changes are replaced.');$('#mine').hidden=$('#theirs').hidden=false;return}
+    let sha=remote.sha,msg='Up to date.';
+    if(pcNew&&choice!='mine'){await pull(sha);msg='Got the PC version.'}
+    else if(phoneNew||choice=='mine'){const r=await push(sha);sha=r.sha;msg='Sent to GitHub.'+(r.left?` ${r.left} new picture cards stay on the phone only.`:'')}
+    data.last={sha,hash:await hash()};save();say(msg)}
+  catch(e){say(e.message||'Sync failed.')}finally{busy=false}}
+$('#sync').onclick=()=>sync();$('#mine').onclick=()=>sync('mine');$('#theirs').onclick=()=>sync('theirs');
+$('#gear').onclick=()=>{side.hidden=true;$('#settings').showModal()};
+$('#adds').onchange=e=>{data.adds=e.target.checked;render()};$('#dots').onchange=e=>{data.dots=e.target.checked;render()};
+$('#menu').onclick=()=>side.hidden=false;$('#close').onclick=()=>side.hidden=true;
+$('#name').onchange=e=>{wall().name=e.target.value.trim()||'New wall';render()};
+$('#theme').onchange=e=>{data.theme=e.target.value;render()};
+$('#add').onclick=()=>{data.walls.push(blank());data.current=data.walls.length-1;render()};
+$('#del').onclick=e=>{if(data.walls.length>1)sure(e.target,()=>{data.walls.splice(data.current,1);data.current=0;render()})};
+db.then(d=>{const r=d.transaction('d').objectStore('d').get('data');r.onsuccess=()=>{data=r.result||JSON.parse(localStorage.getItem('mosaic')||'null')||fresh();render()};r.onerror=()=>{canSave=false;render();fail()}}).catch(()=>{canSave=false;render();fail()});
+</script>
+</body>
